@@ -1,0 +1,156 @@
+# Review-to-Product Retrieval (Recall@10)
+
+Given 5 user reviews, identify which 1 of 50,000 catalog products they belong to; the metric is Recall@10. The pipeline is a multi-stage retriever: BM25 and fine-tuned ModernBERT bi-encoders, RRF fusion, a cross-encoder reranker and LightGBM LambdaMART stacks. On top of that, a per-query probability that the answer is a training item ("seen") decides how many of the 10 slots go to training items vs. other items. Each side is reordered by its own ModernBERT-large cross-encoders, and a capacity-1 Sinkhorn / belief-propagation step keeps one training item from being given to many queries.
+
+## Repository layout
+
+```
+src/
+  common.py           shared utilities (paths, data loading, metrics, seeding; env DATA_DIR / OUT_DIR)
+  bm25_baseline.py    BM25 lexical baseline
+  dense_train.py      bi-encoder training, retrieval, train-candidate dumps
+  fuse.py             RRF fusion of first-stage runs
+  hub_norm.py         CSLS hub correction of dense runs
+  rerank_train.py     ModernBERT-base cross-encoder reranker (listwise)
+  category_feat.py    category classifier features for the stacks (trained on train labels)
+  stack_ltr.py        LightGBM LambdaMART stack over all runs
+  qq_embed.py         query-format embeddings of train records / test queries
+  qq_bm25.py          review-to-review BM25 between test queries and train records
+  ce_large.py         unseen-side ModernBERT-large cross-encoder (cel)
+  ce_large2.py        same, with longer inputs / init from a checkpoint (celL)
+  ce_null.py          unseen CE cel2k, 2048 tokens, init from celL
+  seen_ce.py          seen-side cross-encoder over train-item candidates (sce, sce2, sceL)
+  seen_ce_null2.py    seen CE sce2k, 2048 tokens, init from sceL
+  seen_share.py       estimate of the seen share p of the test set from val labels and model scores
+  mix_time.py         seen/unseen posterior per test query for a given p (mixtS_d_time_post.npy)
+  wild_r12_era_llr.py ridge / TF-IDF caches used by wild_r13_era_llr.py
+  wild_r25_clstack_nq.py conditional-logit stack of the unseen CEs cel, celL, cel2kf (cu4o)
+  wild_r13_era_llr.py ridge-based rescoring of the stack with review timestamps (cu4E)
+  seen_rank_sink.py   assembly step 1: seen key, capacity-1 Sinkhorn, lists + dumps
+  seen_rank_alloc.py  calibrated per-query unseen rank-hit curve (used by seen_rank_ac6x.py)
+  seen_rank_ac6x.py   per-query seen slot counts (expected-recall argmax)
+  seen_rank_meta2.py  optional review-set features for seen_rank_sink.py --meta2 (not used by the final)
+  seen_rank_build2.py CSV from the slot counts and the two dumps
+  final_assemble.py   runs the four steps above, then the belief-propagation reorder of the unseen slots; writes the final file
+scripts/              data inspection scripts
+aws/                  SageMaker setup and job notebooks
+run_all.sh            end-to-end reproduction (stages A-G)
+```
+
+## Environment
+
+- Python 3.14.7 for stages D-G (the local run). The versions in requirements.txt are the ones in that environment. Stages A-C ran in the SageMaker conda env with transformers 4.48 or newer.
+- Packages: see requirements.txt (torch, transformers, bm25s, PyStemmer, numpy, scipy, scikit-learn, lightgbm, bitsandbytes, gdown). bitsandbytes is used only for the 8-bit AdamW optimizer in the cross-encoder training scripts.
+- System tools: bash and unzip.
+- Original hardware: stages A-C on AWS SageMaker ml.g6.2xlarge (NVIDIA L4 24GB), stages D-F on a local RTX 4070 Ti 12GB, stage G on CPU.
+
+```bash
+pip install -r requirements.txt
+```
+
+## Data setup
+
+Download `project_release.zip` from the course Google Drive (file id `1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q`), e.g. with `gdown`, and unzip into `data/raw/` so the files are at `data/raw/project_release/*.json`:
+
+```bash
+python -m gdown 1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q -O data/raw/project_release.zip
+unzip data/raw/project_release.zip -d data/raw/
+```
+
+Environment variables `DATA_DIR` (directory containing the JSON files, default `data/raw/project_release`) and `OUT_DIR` (default `outputs/`) override the paths.
+
+## Trained models and intermediate files
+
+The checkpoints and score files are too large for GitHub. They will be shared through external storage.
+
+Download link: link to be added.
+
+Unpack the archive into `outputs/` so the files sit at the paths below. With these files, stage G alone rebuilds the final file on CPU.
+
+- Checkpoints: `mbl_v3_ckpt/`, `celL_ckpt/`, `cel2k_ckpt/`, `sceL_ckpt/`, `sce2k_ckpt/`, plus `modernbert_v1_ckpt/` and `rerank_v1_ckpt/` for the early stages.
+- Unseen CE scores: `cel_{val,test}_unseen_ce.pkl`, `celL_{val,test}_unseen_ce.pkl`, `cel2kf_{val,test}_unseen_ce.pkl`.
+- Seen CE scores: `sceL_{val,test}_seen_ce.pkl`, `sce2kf_test_seen_ce.pkl`.
+- First-stage and stack runs: `stack_full3_*`, `stack_full5_*`, `mbl_v3_*`, `mbl_x_*`, `mbl_v3_qemb_*.npy`, `qq_bm25.pkl`.
+- Ridge caches: `wild/r12/era_llr/ridge_tr.npz`, `wild/r12/era_llr/ridge_all.npz`, `wild/r12/era_llr/X_tfidf.pkl`.
+
+## Reproduction
+
+```bash
+bash run_all.sh
+```
+
+This downloads the data if missing and runs every step from `src/` in dependency order. All intermediate files go to `outputs/`. Training scripts call `set_seed(42)` (random, numpy, torch); the other steps use fixed local seeds, so every step is deterministic. The GPU stages A-F take tens of hours in total; stage G runs on CPU (final_assemble.py about 4 minutes).
+
+| stage | what | main outputs | where it ran |
+|-------|------|--------------|--------------|
+| A1-A14 | BM25, bi-encoders modernbert_v1/v2 and mbl_v3 (ModernBERT-large), category features, CSLS, RRF fusions, rerank_v1 cross-encoder scores | `fused_v3_*`, `rerank_v1_full3_*`, `mbl_v3_train_cands.pkl`, `cat_v1.npz`, CSLS runs `*c_*_full.pkl` | AWS L4 |
+| B1-B3 | LambdaMART stacks, review-expanded bi-encoder mbl_x | `stack_full3_*`, `stack_full5_*`, `mbl_x_*` | AWS L4 / CPU |
+| C1-C2 | query-query embeddings and BM25 | `mbl_v3_qemb_*.npy`, `qq_bm25.pkl` | AWS (qq_embed.py needs a GPU) |
+| D1-D7 | unseen CEs cel and celL, seen CEs sce, sce2, sceL, with val/test scores | `cel*_{val,test}_unseen_ce.pkl`, `sceL_{val,test}_seen_ce.pkl` | local RTX 4070 Ti |
+| E | unseen CE cel2k (+18,000 micro-steps from celL, 2048 tokens) | `cel2kf_{val,test}_unseen_ce.pkl` | local RTX 4070 Ti, about 5 h plus test scoring |
+| F | seen CE sce2k (2048 tokens, init sceL) and its test scores | `sce2kf_test_seen_ce.pkl` | local RTX 4070 Ti |
+| G | seen share p, seen/unseen posterior, stack of cel, celL, cel2kf, ridge rescoring, final assembly | `safe/seen_share.json`, `mixtS_d_time_post.npy`, `cu4o_*`, `cu4E_*`, `safe/sub_safe_cu4E.csv`, `2020170359_final.csv` | CPU |
+
+Test scoring of cel2kf and sce2kf can stop with CUDA out-of-memory errors; the script retries up to 41 times with `--infer_bs 8`, resuming from the partial file.
+
+The notebooks in `aws/` are the original launchers for the first stage-A jobs. They also hold a few extra exploratory runs that the final does not use. `run_all.sh` is the reference for the order of the steps. The `/home/ec2-user/SageMaker` paths in them are the default SageMaker notebook paths.
+
+## Final submission command
+
+Final file: `outputs/2020170359_final.csv` = `outputs/safe/sub_safe_cu4E.csv` (md5 `4f10ebafa939ab850a7bb715cb7912a0`). Given the stage A-F files in `outputs/`, stage G runs on CPU (from `src/`):
+
+```bash
+cd src
+export PYTHONPATH=. CUDA_VISIBLE_DEVICES=-1
+python seen_share.py --seen sceL --unseen celL
+python mix_time.py --score_runs mbl_v3 stack_full5 --rank_run stack_full5 --seen_run stack_full3 --p 0.466 --out mixtS
+python wild_r12_era_llr.py --tag cel2kE
+python wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4 --publish
+python wild_r13_era_llr.py --base cu4o --base_beta 1.7706 --tag cu4E --w_scale 1
+python final_assemble.py --post mixtS_d_time_post.npy --U cu4E --beta 1.7706 --S sceL sce2kf --c 1.0 --name safe_cu4E
+cp ../outputs/safe/sub_safe_cu4E.csv ../outputs/2020170359_final.csv
+```
+
+`0.466` is `p_hat` from `outputs/safe/seen_share.json` and `1.7706` is `beta` from `outputs/wild/r25/nq/stack/cu4_params.json`; run_all.sh reads both from those files.
+
+The `wild_rNN` file names and folders are round numbers from my experiment history. The scripts are ordinary training and inference steps. Run names: mixtS is the seen/unseen posterior, cel2kE the ridge caches, cu4o the stack of the three unseen CEs, cu4E that stack after time rescoring, and safe_cu4E the final assembly.
+
+## How the final file is built
+
+1. Unseen side. Three unseen CEs (cel, celL, cel2kf) are stacked by a conditional-logit model fitted on the 2000 val queries with equal weight per query, then rescored with a ridge model on review-timestamp features (cu4E). Val unseen R@1 / R@5 / R@10 = 0.5575 / 0.7960 / 0.8680.
+2. Seen share. `seen_share.py` estimates the share p of test queries whose answer is a training item. A logistic model on the unseen CE scores is fitted on val (each val query once with its gold in the list, once with it removed); its mean test output, corrected for list difficulty with the seen CE scores, gives p = 0.466 (raw 0.452; 95% bootstrap over val queries 0.404-0.521). I fixed this rule before looking at how it changed the output. It uses no test labels and no leaderboard scores.
+3. Posterior. `mix_time.py` turns a val-vs-test density ratio of model scores into a per-query probability of "seen" for the given p.
+4. Slot counts. For each query the number of seen slots k maximises the model's own expected recall, pq * rs[k] + (1 - pq) * U_q[10 - k], with no target on the mean (mean k = 4.891).
+5. Capacity-1 Sinkhorn / belief propagation. Seen candidates are reweighted by a capacity-1 Sinkhorn step, and the unseen slots are reordered by belief propagation over the same capacity-1 constraint (converged, max change 2.9e-9 after 200 iterations).
+
+## Assumptions and hand-set constants
+
+- The test set is assumed to be a mixture: a share p of queries whose answer is a training item and 1 - p queries drawn like the val queries (whose answers are not training items). p is estimated in step 2 above.
+- The capacity-1 Sinkhorn / belief-propagation step is transductive: it uses all test queries together and assumes each catalog item is the answer of at most one test query. It uses the model scores, the posterior from step 3 and the val-calibrated rank-hit curve only; it does not use category counts, test ids, row order or labels.
+- The capacity-1 assumption comes from the labelled data: in train_gold.json every item is the answer of exactly one query (20,000 queries, 20,000 distinct items). Nothing about the test file or its order is used.
+- Hand-set constants (not fitted on val): pi_c 0.3 (prior that the top seen candidate is correct, used by the label-free time/meta likelihood ratio), rs10 0.80 (assumed seen-side R@10 that sets the seen rank-hit curve), post_sharp 0.7 (temper on the posterior), gamma 0.5, sink_unseen 4.0, sink_tau 1.0 and an outside-list mass of 0.1 in the belief-propagation step. alpha 0.25 (weight of the time likelihood ratio) is also the best value on the labelled seen proxy.
+- After building the final file I checked these constants on val. None were changed, so the CSV is the same. Method: labelled val queries implanted into the test-side assignment, unweighted recall, paired bootstrap over the 2,000 val queries. The check scripts are not in this repository.
+  - slot scale c = 1: c from 0.9 to 1.4 stays within 0.001 of c = 1, so 1 is on the val plateau.
+  - outside-list mass 0.1: the measured miss rate of the unseen CE list on val is 0.0945 (95% CI 0.082-0.108).
+  - sink_unseen 4.0: 2 and 8 move val recall by less than 0.001. sink_tau 1.0: a max-likelihood fit on the labelled seen proxy gives 1.5, one grid step away; the grid gain at 2 comes only from the seen side at the grid edge and is not used.
+  - belief-propagation unseen reorder: turning it off loses 0.004 on val, so it stays.
+  - post_sharp 0.7: a val balance check prefers 1.0, but switching shows no expected gain and can lose 0.002; 0.7 is kept as shrinkage of the posterior.
+  - rs10 0.80 and the curve shape: a seen curve measured on the labelled proxy, mixed with a per-row softmax curve, was tested with a rule written beforehand and failed (unseen hit went down), so the original curve stays.
+  - p (0.466): seen_share.py with other raw CE score sets gives 0.40 to 0.48, all inside the shipped 95% interval 0.404-0.521. Scores fitted on val labels (stacked CE outputs) are not used for p because they are not comparable between val and test; an earlier "narrowest interval" selection rule would have picked them and was dropped for that reason.
+  - pi_c 0.3, gamma 0.5, alpha 0.25: cannot be checked this way (the proxy has no retrieval score and the implanted prior is drawn from the posterior itself).
+
+## Results
+
+| method | val unseen R@10 | Kaggle public | Kaggle private |
+|--------|-----------------|---------------|----------------|
+| final (cu4E, seen CEs sceL + sce2kf, p from seen_share.py, Sinkhorn / BP) | 0.8680 | 0.85849 | TBD |
+
+Earlier submissions used a seen share taken from the leaderboard, a fixed mean seen-slot count and category-count constraints. None of these are in the final code: p comes only from seen_share.py (val labels and model scores), the slot counts come from the expected-recall rule, and there is no category constraint.
+
+## Reproduction notes
+
+- Stage G was re-run on CPU into a separate folder from the same inputs and gave a byte-identical final file (md5 `4f10ebafa939ab850a7bb715cb7912a0`, 2026-12-13). `final_assemble.py` also checks that its steps reproduce the step dumps, that the belief-propagation step turned off gives back the step-4 file bytes, and the file format (19,858 rows, 10 unique ids per row).
+- `wild_r13_era_llr.py` loads the ridge caches in `outputs/wild/r12/era_llr/` when they exist. Rebuilt caches (4 BLAS threads) differed from the originals by up to 1e-3 in an earlier check, which moves a small number of rows; keep the original caches to get the same bytes.
+- Stages A-F were not re-run. GPU training is not bit-reproducible across machines and library versions (an early local re-run of mix_time.py against the AWS-built inputs gave corr 0.998; the stage G re-run above, from the same inputs, is byte-identical), so a full re-run should give a close but not identical CSV.
+- Two details I could not fully confirm: A2 batch size (`--bs 64` from the AWS notebook), and D1 run as a single command (originally a training run plus a separate rerank run after a crash fix).
+- `final_assemble.py`, `wild_r25_clstack_nq.py`, `wild_r13_era_llr.py` and `seen_share.py` refuse to overwrite their outputs; use a new `--name` / `--tag` or a fresh `OUT_DIR` to re-run.
