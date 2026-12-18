@@ -100,6 +100,8 @@ for t in $(seq 1 41); do
 done
 [ -e "$OUT/sce2kf_test_seen_ce.pkl" ]
 
+$PY -u deep_pool.py --score
+
 export CUDA_VISIBLE_DEVICES=-1
 $PY seen_share.py --seen sceL --unseen celL
 P=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'safe' / 'seen_share.json'))['p_hat'])")
@@ -109,4 +111,9 @@ $PY wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4 --publish
 B=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'wild/r25/nq/stack/cu4_params.json'))['beta'])")
 $PY wild_r13_era_llr.py --base cu4o --base_beta $B --tag cu4E --w_scale 1
 $PY final_assemble.py --post mixtS_d_time_post.npy --U cu4E --beta $B --S sceL sce2kf --c 1.0 --name safe_cu4E
-cp "$OUT/safe/sub_safe_cu4E.csv" "$OUT/2020170359_final.csv"
+$PY deep_pool.py --publish
+$PY wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4d40 --publish --depth 40
+B40=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'wild/r25/nq/stack/cu4d40_params.json'))['beta'])")
+$PY wild_r13_era_llr.py --base cu4d40o --base_beta $B40 --tag cu4d40E --w_scale 1
+$PY final_assemble.py --post mixtS_d_time_post.npy --U cu4d40E --beta $B40 --S sceL sce2kf --c 1.0 --name deep40_cu4E
+cp "$OUT/safe/sub_deep40_cu4E.csv" "$OUT/2020170359_final.csv"
