@@ -102,6 +102,20 @@ done
 
 $PY -u deep_pool.py --score
 
+[ -e "$OUT/hnr27neg_train_cands.pkl" ] || $PY -u hn_mine.py
+[ -e "$OUT/hnr27_val_unseen.pkl" ] || $PY -u hn_train.py --model answerdotai/ModernBERT-large --tag hnr27 --neg_run hnr27neg --neg_lo 0 --neg_hi 60 --hard_negs 3 --temp 0.03 --epochs 3 --bs 32 --lr 2e-5 --q_len 512 --d_len 384 --grad_ckpt --chunk 8 --skip_test
+[ -e "$OUT/hnr27_test_unseen.pkl" ] || $PY -u hn_train.py --model "$OUT/hnr27_ckpt" --tag hnr27 --epochs 0 --q_len 512 --d_len 384
+for T in cel2kf celL cel; do
+  $PY -u pool_union.py --tag $T
+done
+
+SL="--skip_train --max_len 1024 --side_chars 2000 --meta_chars 400 --k 40 --mem_frac 0.75 --infer_bs 16 --part_every 100"
+S2="--skip_train --max_len 2048 --side_chars 5000 --meta_chars 1000 --k 40 --mem_frac 0.75 --infer_bs 8 --part_every 100"
+[ -e "$OUT/sceLk40_test_seen_ce.pkl" ] || $PY seen_ce_null2.py --tag sceL $SL --reuse sceL --out_tag sceLk40 --splits test
+[ -e "$OUT/sceLk40_val_seen_ce.pkl" ] || $PY seen_ce_null2.py --tag sceL $SL --reuse sceL --out_tag sceLk40 --splits val
+[ -e "$OUT/sce2kfk40_test_seen_ce.pkl" ] || $PY seen_ce_null2.py --tag sce2k $S2 --reuse sce2kf --out_tag sce2kfk40 --splits test
+[ -e "$OUT/sce2kfk40_val_seen_ce.pkl" ] || $PY seen_ce_null2.py --tag sce2k $S2 --out_tag sce2kfk40 --splits val
+
 export CUDA_VISIBLE_DEVICES=-1
 $PY seen_share.py --seen sceL --unseen celL
 P=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'safe' / 'seen_share.json'))['p_hat'])")
@@ -116,4 +130,8 @@ $PY wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4d40 --publish --dept
 B40=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'wild/r25/nq/stack/cu4d40_params.json'))['beta'])")
 $PY wild_r13_era_llr.py --base cu4d40o --base_beta $B40 --tag cu4d40E --w_scale 1
 $PY final_assemble.py --post mixtS_d_time_post.npy --U cu4d40E --beta $B40 --S sceL sce2kf --c 1.0 --name deep40_cu4E
-cp "$OUT/safe/sub_deep40_cu4E.csv" "$OUT/2020170359_final.csv"
+$PY wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4u50 --publish --depth 50
+B50=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'wild/r25/nq/stack/cu4u50_params.json'))['beta'])")
+$PY wild_r13_era_llr.py --base cu4u50o --base_beta $B50 --tag cu4u50E --w_scale 1
+$PY final_assemble.py --post mixtS_d_time_post.npy --U cu4u50E --beta $B50 --S sceLk40 sce2kfk40 --c 1.0 --name pu50sd40
+cp "$OUT/safe/sub_pu50sd40.csv" "$OUT/2020170359_final.csv"
