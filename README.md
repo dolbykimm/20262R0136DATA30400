@@ -24,7 +24,8 @@ src/
   seen_share.py       estimate of the seen share p of the test set from val labels and model scores
   mix_time.py         seen/unseen posterior per test query for a given p (mixtS_d_time_post.npy)
   wild_r12_era_llr.py ridge / TF-IDF caches used by wild_r13_era_llr.py
-  wild_r25_clstack_nq.py conditional-logit stack of the unseen CEs cel, celL, cel2kf (cu4o)
+  deep_pool.py        unseen CE scores for first-stage unseen ranks 21-40 (pool depth 40)
+  wild_r25_clstack_nq.py conditional-logit stack of the unseen CEs cel, celL, cel2kf (cu4o, depth 20 or 40)
   wild_r13_era_llr.py ridge-based rescoring of the stack with review timestamps (cu4E)
   seen_rank_sink.py   assembly step 1: seen key, capacity-1 Sinkhorn, lists + dumps
   seen_rank_alloc.py  calibrated per-query unseen rank-hit curve (used by seen_rank_ac6x.py)
@@ -68,7 +69,7 @@ Download link: link to be added.
 Unpack the archive into `outputs/` so the files sit at the paths below. With these files, stage G alone rebuilds the final file on CPU.
 
 - Checkpoints: `mbl_v3_ckpt/`, `celL_ckpt/`, `cel2k_ckpt/`, `sceL_ckpt/`, `sce2k_ckpt/`, plus `modernbert_v1_ckpt/` and `rerank_v1_ckpt/` for the early stages.
-- Unseen CE scores: `cel_{val,test}_unseen_ce.pkl`, `celL_{val,test}_unseen_ce.pkl`, `cel2kf_{val,test}_unseen_ce.pkl`.
+- Unseen CE scores: `cel_{val,test}_unseen_ce.pkl`, `celL_{val,test}_unseen_ce.pkl`, `cel2kf_{val,test}_unseen_ce.pkl`, and the rank 21-40 scores `wild/r27/deep40/deep40_{cel,celL,cel2kf}_{val,test}.pkl` (the cel2kf val file is `deep40_val.pkl`).
 - Seen CE scores: `sceL_{val,test}_seen_ce.pkl`, `sce2kf_test_seen_ce.pkl`.
 - First-stage and stack runs: `stack_full3_*`, `stack_full5_*`, `mbl_v3_*`, `mbl_x_*`, `mbl_v3_qemb_*.npy`, `qq_bm25.pkl`.
 - Ridge caches: `wild/r12/era_llr/ridge_tr.npz`, `wild/r12/era_llr/ridge_all.npz`, `wild/r12/era_llr/X_tfidf.pkl`.
@@ -89,7 +90,8 @@ This downloads the data if missing and runs every step from `src/` in dependency
 | D1-D7 | unseen CEs cel and celL, seen CEs sce, sce2, sceL, with val/test scores | `cel*_{val,test}_unseen_ce.pkl`, `sceL_{val,test}_seen_ce.pkl` | local RTX 4070 Ti |
 | E | unseen CE cel2k (+18,000 micro-steps from celL, 2048 tokens) | `cel2kf_{val,test}_unseen_ce.pkl` | local RTX 4070 Ti, about 5 h plus test scoring |
 | F | seen CE sce2k (2048 tokens, init sceL) and its test scores | `sce2kf_test_seen_ce.pkl` | local RTX 4070 Ti |
-| G | seen share p, seen/unseen posterior, stack of cel, celL, cel2kf, ridge rescoring, final assembly | `safe/seen_share.json`, `mixtS_d_time_post.npy`, `cu4o_*`, `cu4E_*`, `safe/sub_safe_cu4E.csv`, `2020170359_final.csv` | CPU |
+| F2 | unseen ranks 21-40 scored with cel, celL, cel2kf (`deep_pool.py --score`) | `wild/r27/deep40/deep40_*.pkl` | local RTX 4070 Ti, about 5 h |
+| G | seen share p, seen/unseen posterior, stack of cel, celL, cel2kf, ridge rescoring, final assembly | `safe/seen_share.json`, `mixtS_d_time_post.npy`, `cu4E_*`, depth-40 `cu4d40E_*`, `safe/sub_deep40_cu4E.csv`, `2020170359_final.csv` | CPU |
 
 Test scoring of cel2kf and sce2kf can stop with CUDA out-of-memory errors; the script retries up to 41 times with `--infer_bs 8`, resuming from the partial file.
 
@@ -97,7 +99,7 @@ The notebooks in `aws/` are the original launchers for the first stage-A jobs. T
 
 ## Final submission command
 
-Final file: `outputs/2020170359_final.csv` = `outputs/safe/sub_safe_cu4E.csv` (md5 `4f10ebafa939ab850a7bb715cb7912a0`). Given the stage A-F files in `outputs/`, stage G runs on CPU (from `src/`):
+Final file: `outputs/2020170359_final.csv` = `outputs/safe/sub_deep40_cu4E.csv` (md5 `3bfdf4395da45dbc65ad6a89abd92280`). Given the stage A-F files in `outputs/`, stage G runs on CPU (from `src/`):
 
 ```bash
 cd src
@@ -108,16 +110,20 @@ python wild_r12_era_llr.py --tag cel2kE
 python wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4 --publish
 python wild_r13_era_llr.py --base cu4o --base_beta 1.7706 --tag cu4E --w_scale 1
 python final_assemble.py --post mixtS_d_time_post.npy --U cu4E --beta 1.7706 --S sceL sce2kf --c 1.0 --name safe_cu4E
-cp ../outputs/safe/sub_safe_cu4E.csv ../outputs/2020170359_final.csv
+python deep_pool.py --publish
+python wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4d40 --publish --depth 40
+python wild_r13_era_llr.py --base cu4d40o --base_beta 1.5252 --tag cu4d40E --w_scale 1
+python final_assemble.py --post mixtS_d_time_post.npy --U cu4d40E --beta 1.5252 --S sceL sce2kf --c 1.0 --name deep40_cu4E
+cp ../outputs/safe/sub_deep40_cu4E.csv ../outputs/2020170359_final.csv
 ```
 
-`0.466` is `p_hat` from `outputs/safe/seen_share.json` and `1.7706` is `beta` from `outputs/wild/r25/nq/stack/cu4_params.json`; run_all.sh reads both from those files.
+`0.466` is `p_hat` from `outputs/safe/seen_share.json`, `1.7706` is `beta` from `outputs/wild/r25/nq/stack/cu4_params.json` and `1.5252` is `beta` from `cu4d40_params.json`; run_all.sh reads them from those files. The depth-20 build (safe_cu4E) is kept because it was the previous final and the depth-40 build reuses its posterior and caches.
 
-The `wild_rNN` file names and folders are round numbers from my experiment history. The scripts are ordinary training and inference steps. Run names: mixtS is the seen/unseen posterior, cel2kE the ridge caches, cu4o the stack of the three unseen CEs, cu4E that stack after time rescoring, and safe_cu4E the final assembly.
+The `wild_rNN` file names and folders are round numbers from my experiment history. The scripts are ordinary training and inference steps. Run names: mixtS is the seen/unseen posterior, cel2kE the ridge caches, cu4o the stack of the three unseen CEs, cu4E that stack after time rescoring, cu4d40o / cu4d40E the same with the depth-40 pool, safe_cu4E the depth-20 assembly and deep40_cu4E the final assembly.
 
 ## How the final file is built
 
-1. Unseen side. Three unseen CEs (cel, celL, cel2kf) are stacked by a conditional-logit model fitted on the 2000 val queries with equal weight per query, then rescored with a ridge model on review-timestamp features (cu4E). Val unseen R@1 / R@5 / R@10 = 0.5575 / 0.7960 / 0.8680.
+1. Unseen side. The first-stage stack gives each query a list of non-training items. The three unseen CEs (cel, celL, cel2kf) score the top 40 of that list, are stacked by a conditional-logit model fitted on the 2000 val queries with equal weight per query, then rescored with a ridge model on review-timestamp features (cu4d40E). Val unseen R@1 / R@5 / R@10 = 0.5620 / 0.8020 / 0.8800 (top 20 only: 0.5575 / 0.7960 / 0.8680).
 2. Seen share. `seen_share.py` estimates the share p of test queries whose answer is a training item. A logistic model on the unseen CE scores is fitted on val (each val query once with its gold in the list, once with it removed); its mean test output, corrected for list difficulty with the seen CE scores, gives p = 0.466 (raw 0.452; 95% bootstrap over val queries 0.404-0.521). I fixed this rule before looking at how it changed the output. It uses no test labels and no leaderboard scores.
 3. Posterior. `mix_time.py` turns a val-vs-test density ratio of model scores into a per-query probability of "seen" for the given p.
 4. Slot counts. For each query the number of seen slots k maximises the model's own expected recall, pq * rs[k] + (1 - pq) * U_q[10 - k], with no target on the mean (mean k = 4.891).
@@ -143,13 +149,14 @@ The `wild_rNN` file names and folders are round numbers from my experiment histo
 
 | method | val unseen R@10 | Kaggle public | Kaggle private |
 |--------|-----------------|---------------|----------------|
-| final (cu4E, seen CEs sceL + sce2kf, p from seen_share.py, Sinkhorn / BP) | 0.8680 | 0.85849 | TBD |
+| final: unseen pool depth 40 (cu4d40E), seen CEs sceL + sce2kf, p from seen_share.py, Sinkhorn / BP | 0.8800 | 0.86494 | TBD |
+| same with unseen pool depth 20 (cu4E) | 0.8680 | 0.85849 | TBD |
 
 Earlier submissions used a seen share taken from the leaderboard, a fixed mean seen-slot count and category-count constraints. None of these are in the final code: p comes only from seen_share.py (val labels and model scores), the slot counts come from the expected-recall rule, and there is no category constraint.
 
 ## Reproduction notes
 
-- Stage G was re-run on CPU into a separate folder from the same inputs and gave a byte-identical final file (md5 `4f10ebafa939ab850a7bb715cb7912a0`, 2026-12-13). `final_assemble.py` also checks that its steps reproduce the step dumps, that the belief-propagation step turned off gives back the step-4 file bytes, and the file format (19,858 rows, 10 unique ids per row).
+- Stage G was re-run on CPU into a separate folder from the same inputs, using only the `src/` files in this repository. It gave byte-identical files for both builds: depth 20 (md5 `4f10ebafa939ab850a7bb715cb7912a0`) and the final depth-40 file (md5 `3bfdf4395da45dbc65ad6a89abd92280`), 2026-12-18. `final_assemble.py` also checks that its steps reproduce the step dumps, that the belief-propagation step turned off gives back the step-4 file bytes, and the file format (19,858 rows, 10 unique ids per row).
 - `wild_r13_era_llr.py` loads the ridge caches in `outputs/wild/r12/era_llr/` when they exist. Rebuilt caches (4 BLAS threads) differed from the originals by up to 1e-3 in an earlier check, which moves a small number of rows; keep the original caches to get the same bytes.
 - Stages A-F were not re-run. GPU training is not bit-reproducible across machines and library versions (an early local re-run of mix_time.py against the AWS-built inputs gave corr 0.998; the stage G re-run above, from the same inputs, is byte-identical), so a full re-run should give a close but not identical CSV.
 - Two details I could not fully confirm: A2 batch size (`--bs 64` from the AWS notebook), and D1 run as a single command (originally a training run plus a separate rerank run after a crash fix).
