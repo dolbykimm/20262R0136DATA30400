@@ -20,6 +20,7 @@
 !/src/ce_large2.py
 !/src/ce_null.py
 !/src/common.py
+!/src/deep_pool.py
 !/src/dense_train.py
 !/src/final_assemble.py
 !/src/fuse.py
