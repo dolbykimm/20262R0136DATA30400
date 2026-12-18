@@ -178,7 +178,7 @@ for q, c in zip(rv["query_ids"], rv["cand"]):
     ku = zs(ub) + BETA * zs(ue); o = np.argsort(-ku, kind="stable")
     lst = [int(uc[j]) for j in o] + vl[len(uc):]
     KU.append(pad(ku[o])); g = gold[q]
-    Y.append(lst.index(g) if g in lst[:len(uc)] else N)
+    Y.append(min(lst.index(g), N) if g in lst[:len(uc)] else N)
 KU = np.array(KU); Y = np.array(Y)
 
 

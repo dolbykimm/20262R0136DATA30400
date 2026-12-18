@@ -10,9 +10,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--tags", nargs="+", required=True)
 ap.add_argument("--name", required=True)
 ap.add_argument("--publish", action="store_true")
+ap.add_argument("--depth", type=int, default=20, choices=[20, 40])
 A = ap.parse_args()
 TAGS = A.tags
 REF = "cel2kf"
+SUF = "" if A.depth == 20 else f"_d{A.depth}"
 OD = OUT_DIR / "wild/r25/nq/stack"; OD.mkdir(parents=True, exist_ok=True)
 fn = OD / f"{A.name}.log"
 fh = open(fn, "x", encoding="utf8")
@@ -29,7 +31,7 @@ del catalog, train, test
 def load(split):
     V = {}
     for t in TAGS + [REF]:
-        p = OUT_DIR / f"{t}_{split}_unseen_ce.pkl"
+        p = OUT_DIR / f"{t}{SUF}_{split}_unseen_ce.pkl"
         if not p.exists():
             return None, t
         V[t] = pickle.load(open(p, "rb"))
@@ -124,7 +126,7 @@ out(f"TH (log, 3 dp) {TH3.tolist()}")
 VT, miss = load("test"); assert VT is not None, miss
 dt, sdt, St = make_ce(VT, TH3)
 out(f"test sd(ce) median {np.median(sdt):.4f}")
-ref = pickle.load(open(OUT_DIR / f"{REF}_test_unseen_ce.pkl", "rb"))
+ref = pickle.load(open(OUT_DIR / f"{REF}{SUF}_test_unseen_ce.pkl", "rb"))
 assert dt["query_ids"] == ref["query_ids"] and np.array_equal(dt["cand"], ref["cand"])
 pt = OD / f"{A.name}_test_unseen_ce.pkl"
 pickle.dump(dt, open(pt, "xb"))

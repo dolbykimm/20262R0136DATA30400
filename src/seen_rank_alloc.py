@@ -51,7 +51,7 @@ for q, c in zip(rv["query_ids"], rv["cand"]):
     ku = zs(ub) + args.beta * zs(ue); o = np.argsort(-ku, kind="stable")
     lst = [int(uc[j]) for j in o] + vl[len(uc):]
     KU.append(pad(ku[o])); g = gold[q]
-    Y.append(lst.index(g) if g in lst[:len(uc)] else N)
+    Y.append(min(lst.index(g), N) if g in lst[:len(uc)] else N)
 KU = np.array(KU); Y = np.array(Y)
 print(f"val: {len(Y)} queries, gold in CE top-{N}: {np.mean(Y < N):.4f}, R@1 {np.mean(Y < 1):.4f} R@10 {np.mean(Y < 10):.4f}")
 
