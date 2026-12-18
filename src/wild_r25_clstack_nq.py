@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--tags", nargs="+", required=True)
 ap.add_argument("--name", required=True)
 ap.add_argument("--publish", action="store_true")
-ap.add_argument("--depth", type=int, default=20, choices=[20, 40])
+ap.add_argument("--depth", type=int, default=20, choices=[20, 40, 50])
 A = ap.parse_args()
 TAGS = A.tags
 REF = "cel2kf"
