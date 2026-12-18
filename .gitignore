@@ -24,8 +24,11 @@
 !/src/dense_train.py
 !/src/final_assemble.py
 !/src/fuse.py
+!/src/hn_mine.py
+!/src/hn_train.py
 !/src/hub_norm.py
 !/src/mix_time.py
+!/src/pool_union.py
 !/src/qq_bm25.py
 !/src/qq_embed.py
 !/src/rerank_train.py
