@@ -154,8 +154,8 @@ if args.unseen_ce:
     _vm = {q: (c[c >= 0], b[c >= 0], e[c >= 0]) for q, c, b, e in zip(_v["query_ids"], _v["cand"], _v["base"], _v["ce"])}
     for _i, _q in enumerate(rv["query_ids"]):
         uc, ub, ue = _vm[_q]
-        assert [int(x) for x in uc] == _vl[_i][:len(uc)]
-        _vl[_i] = [int(uc[j]) for j in np.argsort(-(zs(ub) + args.beta * zs(ue)), kind="stable")] + _vl[_i][len(uc):]
+        _us = set(int(x) for x in uc); assert len(_us) == len(uc)
+        _vl[_i] = [int(uc[j]) for j in np.argsort(-(zs(ub) + args.beta * zs(ue)), kind="stable")] + [x for x in _vl[_i] if x not in _us]
 ru = np.array([0.0] + [recall_at_k([[cat_ids[x] for x in c] for c in _vl], g, k) for k in range(1, 11)])
 print("val unseen R@1..10:", np.round(ru[1:], 4).tolist())
 rs = ru / ru[10] * args.rs10
@@ -420,12 +420,12 @@ for pi_c in args.pi_c:
         u_list = [int(x) for x in cc if not st[x]]
         if UCE is not None and q in UCE:
             uc, ub, ue = UCE[q]
-            assert [int(x) for x in uc] == u_list[:len(uc)], q
+            _us = set(int(x) for x in uc); assert len(_us) == len(uc), q
             ku = zs(ub) + args.beta * zs(ue)
             if STAU > 0 and args.sink_unseen > 0:
                 ku = ku + np.log(cf[uc.astype(int)]) / args.sink_unseen
             o = np.argsort(-ku, kind="stable")
-            u_list = [int(uc[j]) for j in o] + u_list[len(uc):]
+            u_list = [int(uc[j]) for j in o] + [x for x in u_list if x not in _us]
         ks = int(np.argmax([pq * rs[k] + (1 - pq) * ru[10 - k] for k in range(11)]))
         pick = s_list[:ks] + u_list[:10 - ks]
         for x in s_list[ks:] + u_list[10 - ks:]:

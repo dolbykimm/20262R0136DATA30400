@@ -47,9 +47,9 @@ KU, Y = [], []
 for q, c in zip(rv["query_ids"], rv["cand"]):
     vl = [int(x) for x in c if not sv[x]]
     uc, ub, ue = vm[q]
-    assert [int(x) for x in uc] == vl[:len(uc)]
+    _us = set(int(x) for x in uc); assert len(_us) == len(uc)
     ku = zs(ub) + args.beta * zs(ue); o = np.argsort(-ku, kind="stable")
-    lst = [int(uc[j]) for j in o] + vl[len(uc):]
+    lst = [int(uc[j]) for j in o] + [x for x in vl if x not in _us]
     KU.append(pad(ku[o])); g = gold[q]
     Y.append(min(lst.index(g), N) if g in lst[:len(uc)] else N)
 KU = np.array(KU); Y = np.array(Y)
