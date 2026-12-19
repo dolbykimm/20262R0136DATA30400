@@ -52,6 +52,10 @@ run_all.sh            end-to-end reproduction (stages A-G)
 pip install -r requirements.txt
 ```
 
+## Models and LLM use
+
+All models are answerdotai/ModernBERT-base or answerdotai/ModernBERT-large, fine-tuned on the provided training data only. No LLM API was called anywhere in this project (0 GPT-4o-mini calls), so there are no prompt or output log files to submit. No review text was sent to any external service.
+
 ## Data setup
 
 Download `project_release.zip` from the course Google Drive (file id `1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q`), e.g. with `gdown`, and unzip into `data/raw/` so the files are at `data/raw/project_release/*.json`:
@@ -65,16 +69,20 @@ Environment variables `DATA_DIR` (directory containing the JSON files, default `
 
 ## Trained models and intermediate files
 
-The checkpoints and score files are too large for GitHub. They will be shared through external storage.
+The checkpoints and score files are too large for GitHub. They are shared through Google Drive.
 
-Download link: link to be added.
+Download link (Google Drive folder with `stageG_inputs.zip` and `models.zip`): https://drive.google.com/drive/folders/1IzZ9aOnnhljm_OSeyCXXcJZ8GXZcZZ1d?usp=sharing
 
-Unpack the archive into `outputs/` so the files sit at the paths below. With these files, stage G alone rebuilds the final file on CPU.
+The folder has two archives. Unpack both into `outputs/` so the files sit at the paths below.
 
-- Checkpoints: `mbl_v3_ckpt/`, `celL_ckpt/`, `cel2k_ckpt/`, `sceL_ckpt/`, `sce2k_ckpt/`, plus `modernbert_v1_ckpt/` and `rerank_v1_ckpt/` for the early stages.
+- `stageG_inputs.zip` (1.5 GB): every score file that stage G reads. With it, run only the commands in "Final submission command" below (stage G, CPU, a few minutes). Do not run the whole `run_all.sh` on top of it, because stages A-E have no skip checks and would retrain the models and overwrite the downloaded files. Stage G outputs (`safe/`, `mixtS_*`, `cu4*` files) are not in the archive because the stage G scripts refuse to overwrite existing outputs.
+- `models.zip` (14.5 GB): the trained checkpoints `mbl_v3_ckpt/`, `mbl_x_ckpt/`, `modernbert_v1_ckpt/`, `modernbert_v2_ckpt/`, `rerank_v1_ckpt/` (first stage, trained on AWS), `cel_ckpt/`, `celL_ckpt/`, `cel2k_ckpt/`, `sceL_ckpt/`, `sce2k_ckpt/` (cross-encoders) and `hnr27_ckpt/` (second retriever). They are only needed to re-score with the models; stage G does not load them.
+
+Files in `stageG_inputs.zip`:
+
 - Unseen CE scores: `cel_{val,test}_unseen_ce.pkl`, `celL_{val,test}_unseen_ce.pkl`, `cel2kf_{val,test}_unseen_ce.pkl`, and the rank 21-40 scores `wild/r27/deep40/deep40_{cel,celL,cel2kf}_{val,test}.pkl` (the cel2kf val file is `deep40_val.pkl`).
 - Seen CE scores: `sceL_{val,test}_seen_ce.pkl`, `sce2kf_test_seen_ce.pkl`, and the depth-40 scores `sceLk40_{val,test}_seen_ce.pkl`, `sce2kfk40_{val,test}_seen_ce.pkl`.
-- Pool union: `hnr27_ckpt/`, `hnr27neg_train_cands.pkl`, `hnr27_{val,test}_unseen.pkl`, and the scored union lists `cel_d50_{val,test}_unseen_ce.pkl`, `celL_d50_{val,test}_unseen_ce.pkl`, `cel2kf_d50_{val,test}_unseen_ce.pkl`.
+- Pool union: `hnr27neg_train_cands.pkl`, `hnr27_{val,test}_unseen.pkl`, and the scored union lists `cel_d50_{val,test}_unseen_ce.pkl`, `celL_d50_{val,test}_unseen_ce.pkl`, `cel2kf_d50_{val,test}_unseen_ce.pkl`.
 - First-stage and stack runs: `stack_full3_*`, `stack_full5_*`, `mbl_v3_*`, `mbl_x_*`, `mbl_v3_qemb_*.npy`, `qq_bm25.pkl`.
 - Ridge caches: `wild/r12/era_llr/ridge_tr.npz`, `wild/r12/era_llr/ridge_all.npz`, `wild/r12/era_llr/X_tfidf.pkl`.
 
@@ -98,15 +106,15 @@ This downloads the data if missing and runs every step from `src/` in dependency
 | F3 | HN retriever: hard-negative mining (CPU), hnr27 bi-encoder training (3 epochs, val lists), then test encoding from the saved checkpoint | `hnr27neg_train_cands.pkl`, `hnr27_ckpt/`, `hnr27_{val,test}_unseen.pkl` | local RTX 4070 Ti, about 3 h |
 | F4 | pool union: the first 10 hnr27 unseen items per query that are not in the depth-40 pool are scored with cel, celL, cel2kf (`pool_union.py`) | `{cel,celL,cel2kf}_d50_{val,test}_unseen_ce.pkl` | local RTX 4070 Ti, about 3 h |
 | F5 | seen depth 40: sceL and sce2kf score seen candidates 1-40, ranks 1-20 copied from the depth-20 files (`seen_ce_null2.py --k 40 --reuse`) | `sceLk40_*`, `sce2kfk40_*` | local RTX 4070 Ti, about 4 h |
-| G | seen share p, seen/unseen posterior, stack of cel, celL, cel2kf, ridge rescoring, assemblies | `safe/seen_share.json`, `mixtS_d_time_post.npy`, `cu4E_*`, `cu4d40E_*`, `cu4u50E_*`, `safe/sub_deep40_cu4E.csv`, `safe/sub_pu50sd40.csv`, `2020170359_final.csv` | CPU |
+| G | seen share p, seen/unseen posterior and its refresh with the depth-40 seen CE scores, stack of cel, celL, cel2kf, ridge rescoring, assemblies | `safe/seen_share.json`, `mixtS_d_time_post.npy`, `cu4E_*`, `cu4d40E_*`, `cu4u50E_*`, `safe/sub_deep40_cu4E.csv`, `safe/sub_pu50sd40.csv`, `2020170359_final.csv`, `mixtS2_S1_post.npy`, `safe/sub_r28.csv` | CPU |
 
-Test scoring of cel2kf and sce2kf can stop with CUDA out-of-memory errors; the script retries up to 41 times with `--infer_bs 8`, resuming from the partial file. The F2-F5 steps skip when their output files already exist, so with the downloaded files `run_all.sh` goes straight to stage G for these steps.
+Test scoring of cel2kf and sce2kf can stop with CUDA out-of-memory errors; the script retries up to 41 times with `--infer_bs 8`, resuming from the partial file. The F2-F5 steps skip when their output files already exist. Stages A-F do not, so with the downloaded files use the stage G commands below instead of `run_all.sh`.
 
 The notebooks in `aws/` are the original launchers for the first stage-A jobs. They also hold a few extra exploratory runs that the final does not use. `run_all.sh` is the reference for the order of the steps. The `/home/ec2-user/SageMaker` paths in them are the default SageMaker notebook paths.
 
 ## Final submission command
 
-Final file: `outputs/2020170359_final.csv` = `outputs/safe/sub_pu50sd40.csv` (md5 `e2ff93274cb016388bd7cfa06bb3777b`). Given the stage A-F files in `outputs/`, stage G runs on CPU (from `src/`):
+Final file: `outputs/2020170359_final.csv` = `outputs/safe/sub_pu50sd40.csv` (md5 `e2ff93274cb016388bd7cfa06bb3777b`). The second selected Kaggle file is `outputs/safe/sub_r28.csv` (md5 `dbb4921b8b8bc6680b68f60d20380f5a`): the same assembly with the seen/unseen posterior refreshed by `post_refresh.py`, which adds the depth-40 seen CE scores (top score, margin, rank of the top) to the val-vs-test classifier of `mix_time.py`. Given the stage A-F files in `outputs/`, stage G runs on CPU (from `src/`):
 
 ```bash
 cd src
@@ -124,12 +132,14 @@ python final_assemble.py --post mixtS_d_time_post.npy --U cu4d40E --beta 1.5252 
 python wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4u50 --publish --depth 50
 python wild_r13_era_llr.py --base cu4u50o --base_beta 1.4037 --tag cu4u50E --w_scale 1
 python final_assemble.py --post mixtS_d_time_post.npy --U cu4u50E --beta 1.4037 --S sceLk40 sce2kfk40 --c 1.0 --name pu50sd40
+python post_refresh.py --stage S1 --seen "sceL=sceLk40_{split}_seen_ce.pkl" "sce2kf=sce2kfk40_{split}_seen_ce.pkl" --width 40 --p 0.466 --save
+python final_assemble.py --post mixtS2_S1_post.npy --U cu4u50E --beta 1.4037 --S sceLk40 sce2kfk40 --c 1.0 --name r28
 cp ../outputs/safe/sub_pu50sd40.csv ../outputs/2020170359_final.csv
 ```
 
 `0.466` is `p_hat` from `outputs/safe/seen_share.json`, `1.7706` is `beta` from `outputs/wild/r25/nq/stack/cu4_params.json`, `1.5252` is `beta` from `cu4d40_params.json` and `1.4037` is `beta` from `cu4u50_params.json`; run_all.sh reads them from those files. The depth-20 build (safe_cu4E) and the depth-40 build (deep40_cu4E) are kept because they were earlier finals and the later builds reuse their posterior and caches.
 
-The `wild_rNN` file names and folders are round numbers from my experiment history. The scripts are ordinary training and inference steps. Run names: mixtS is the seen/unseen posterior, cel2kE the ridge caches, cu4o the stack of the three unseen CEs, cu4E that stack after time rescoring, cu4d40o / cu4d40E the same with the depth-40 pool, cu4u50o / cu4u50E the same with the union pool (depth 40 plus 10 hnr27 items), hnr27 the hard-negative bi-encoder, sceLk40 / sce2kfk40 the seen CE scores at depth 40, safe_cu4E the depth-20 assembly, deep40_cu4E the depth-40 assembly and pu50sd40 the final assembly.
+The `wild_rNN` file names and folders are round numbers from my experiment history. The scripts are ordinary training and inference steps. Run names: mixtS is the seen/unseen posterior, cel2kE the ridge caches, cu4o the stack of the three unseen CEs, cu4E that stack after time rescoring, cu4d40o / cu4d40E the same with the depth-40 pool, cu4u50o / cu4u50E the same with the union pool (depth 40 plus 10 hnr27 items), hnr27 the hard-negative bi-encoder, sceLk40 / sce2kfk40 the seen CE scores at depth 40, mixtS2_S1 the refreshed posterior, safe_cu4E the depth-20 assembly, deep40_cu4E the depth-40 assembly, pu50sd40 the final assembly and r28 the second selected assembly.
 
 ## How the final file is built
 
@@ -160,14 +170,14 @@ The `wild_rNN` file names and folders are round numbers from my experiment histo
 
 | method | val unseen R@10 | Kaggle public | Kaggle private |
 |--------|-----------------|---------------|----------------|
-| final: unseen pool union (depth 40 plus 10 hnr27 items, cu4u50E), seen CEs sceL + sce2kf at depth 40, p from seen_share.py, Sinkhorn / BP | 0.8845 | 0.86665 | TBD |
-| same plus a posterior refreshed with depth-40 seen CE features (not in this repository) | 0.8845 | 0.86443 | not used |
+| final (first Kaggle selection, `2020170359_final.csv`): unseen pool union (depth 40 plus 10 hnr27 items, cu4u50E), seen CEs sceL + sce2kf at depth 40, p from seen_share.py, Sinkhorn / BP | 0.8845 | 0.86665 | TBD |
+| second Kaggle selection (`safe/sub_r28.csv`): same plus a posterior refreshed with depth-40 seen CE features (post_refresh.py), built by the commands above | 0.8845 | 0.86443 | TBD |
 | unseen pool depth 40 (cu4d40E), seen CEs at depth 20 | 0.8800 | 0.86494 | TBD |
 | same with unseen pool depth 20 (cu4E) | 0.8680 | 0.85849 | TBD |
 
-The files in the first two rows both passed their val and emulator checks. The version with the refreshed posterior was uploaded first and scored 0.86443; the version without it scored 0.86665 and was kept. This choice between the two checked files is the only use of public scores after the compliant chain.
+The files in the first two rows both passed their validation checks (val recall and the val assignment check described above). The version with the refreshed posterior was uploaded first and scored 0.86443; the version without it scored 0.86665 and is the primary final file. Both are the two Kaggle final selections: they differ only at the posterior step, but about 73% of test rows differ (top-10 overlap 8.90 of 10), and the private score is the better of the two. Ordering the two checked files by public score is the only use of public scores for the final code after the depth-20 build (last row).
 
-Earlier submissions used a seen share taken from the leaderboard, a fixed mean seen-slot count and category-count constraints. None of these are in the final code: p comes only from seen_share.py (val labels and model scores), the slot counts come from the expected-recall rule, and there is no category constraint.
+Two early diagnostic submissions restricted to training items or to non-training items (public 0.42421 and 0.37345) showed that many test answers are training items; the final code does not use these scores, and the same fact follows from val labels and model scores alone (seen_share.py, p = 0.466). Earlier submissions used a seen share taken from the leaderboard, a fixed mean seen-slot count and category-count constraints. None of these are in the final code: p comes only from seen_share.py (val labels and model scores), the slot counts come from the expected-recall rule, and there is no category constraint.
 
 ## Reproduction notes
 
