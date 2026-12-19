@@ -134,4 +134,6 @@ $PY wild_r25_clstack_nq.py --tags cel celL cel2kf --name cu4u50 --publish --dept
 B50=$($PY -c "import json; from common import OUT_DIR; print(json.load(open(OUT_DIR / 'wild/r25/nq/stack/cu4u50_params.json'))['beta'])")
 $PY wild_r13_era_llr.py --base cu4u50o --base_beta $B50 --tag cu4u50E --w_scale 1
 $PY final_assemble.py --post mixtS_d_time_post.npy --U cu4u50E --beta $B50 --S sceLk40 sce2kfk40 --c 1.0 --name pu50sd40
+$PY post_refresh.py --stage S1 --seen "sceL=sceLk40_{split}_seen_ce.pkl" "sce2kf=sce2kfk40_{split}_seen_ce.pkl" --width 40 --p $P --save
+$PY final_assemble.py --post mixtS2_S1_post.npy --U cu4u50E --beta $B50 --S sceLk40 sce2kfk40 --c 1.0 --name r28
 cp "$OUT/safe/sub_pu50sd40.csv" "$OUT/2020170359_final.csv"
