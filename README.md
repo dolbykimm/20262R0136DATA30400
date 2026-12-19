@@ -177,7 +177,7 @@ The `wild_rNN` file names and folders are round numbers from my experiment histo
 
 The files in the first two rows both passed their validation checks (val recall and the val assignment check described above). The version with the refreshed posterior was uploaded first and scored 0.86443; the version without it scored 0.86665 and is the primary final file. Both are the two Kaggle final selections: they differ only at the posterior step, but about 73% of test rows differ (top-10 overlap 8.90 of 10), and the private score is the better of the two. I picked the primary final between these two checked files by public score.
 
-Earlier versions of this repository described some choices that did not follow the course rules: values read from leaderboard scores, category-count constraints, and constants compared on the public leaderboard. Those were my mistakes. They are not part of the final code.
+Earlier versions of this repository described some choices that did not follow the course rules. A seen share read from leaderboard scores and category-count constraints were my mistakes and are not part of the final code. The five constants listed above (gamma, sink_unseen, post_sharp, rs10 and the outside-list mass) were first set partly by comparing two or three public scores, which was also my mistake. They are still in the final code, unchanged, and were checked afterwards on val.
 
 ## Reproduction notes
 
