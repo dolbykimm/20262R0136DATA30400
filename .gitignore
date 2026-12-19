@@ -29,6 +29,7 @@
 !/src/hub_norm.py
 !/src/mix_time.py
 !/src/pool_union.py
+!/src/post_refresh.py
 !/src/qq_bm25.py
 !/src/qq_embed.py
 !/src/rerank_train.py
